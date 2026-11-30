@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\WatchedAlternative;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -119,41 +120,74 @@ class WatchlistService
         $watches = WatchedAlternative::query()
             ->where('open_source_alternative_id', $alt->id)
             ->where('notify_health_drop', true)
-            ->with('user')
             ->get();
 
         $url = url('/alternatives/'.$alt->slug);
 
         foreach ($watches as $watch) {
-            $user = $watch->user;
-            if (! $user) {
-                continue;
-            }
-
-            if ($watch->last_notified_at && $watch->last_notified_at->gt(now()->subDays(7))
-                && $watch->last_notified_score !== null
-                && abs((float) $watch->last_notified_score - $newScore) < 1) {
-                continue;
-            }
-
             try {
-                app(UserNotificationService::class)->create(
-                    $user,
-                    'health_drop',
-                    $alt->name.' health dropped',
-                    'Score moved from '.number_format($previousScore, 1).' to '.number_format($newScore, 1).' (−'.number_format($drop, 1).').',
-                    $url,
-                    [
-                        'alternative_id' => $alt->id,
-                        'previous' => $previousScore,
-                        'new' => $newScore,
-                    ]
-                );
-            } catch (\Throwable $e) {
-                Log::warning('In-app health notify failed: '.$e->getMessage());
+                // Lock the watch row and record the notification before sending
+                // email. Repeated metric jobs therefore cannot create duplicate
+                // in-app alerts when mail delivery is unavailable or fails.
+                $user = DB::transaction(function () use (
+                    $watch,
+                    $alt,
+                    $previousScore,
+                    $newScore,
+                    $drop,
+                    $url
+                ) {
+                    $lockedWatch = WatchedAlternative::query()
+                        ->whereKey($watch->id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $lockedWatch || ! $lockedWatch->notify_health_drop) {
+                        return null;
+                    }
+
+                    $alreadyNotified = $lockedWatch->last_notified_at
+                        && $lockedWatch->last_notified_at->gt(now()->subDays(7))
+                        && $lockedWatch->last_notified_score !== null
+                        && abs((float) $lockedWatch->last_notified_score - $newScore) < 1;
+
+                    if ($alreadyNotified) {
+                        return null;
+                    }
+
+                    $user = $lockedWatch->user()->first();
+                    if (! $user) {
+                        return null;
+                    }
+
+                    app(UserNotificationService::class)->create(
+                        $user,
+                        'health_drop',
+                        $alt->name.' health dropped',
+                        'Score moved from '.number_format($previousScore, 1).' to '.number_format($newScore, 1).' (−'.number_format($drop, 1).').',
+                        $url,
+                        [
+                            'alternative_id' => $alt->id,
+                            'previous' => $previousScore,
+                            'new' => $newScore,
+                        ]
+                    );
+
+                    // Store deduplication state even when the user has no email
+                    // address or the outbound email provider is unavailable.
+                    $lockedWatch->forceFill([
+                        'last_notified_score' => $newScore,
+                        'last_notified_at' => now(),
+                    ])->save();
+
+                    return $user;
+                });
+            } catch (\\Throwable $e) {
+                Log::warning('Health-drop notification record failed: '.$e->getMessage());
+                continue;
             }
 
-            if (! $user->email) {
+            if (! $user || ! $user->email) {
                 continue;
             }
 
@@ -164,13 +198,10 @@ class WatchlistService
                     previousScore: $previousScore,
                     newScore: $newScore,
                 ));
-
-                $watch->forceFill([
-                    'last_notified_score' => $newScore,
-                    'last_notified_at' => now(),
-                ])->save();
-            } catch (\Throwable $e) {
-                Log::warning('Health drop alert failed: '.$e->getMessage());
+            } catch (\\Throwable $e) {
+                // The in-app notification has already been recorded. Do not
+                // create it again on the next metrics sync because email failed.
+                Log::warning('Health drop alert email failed: '.$e->getMessage());
             }
         }
     }
