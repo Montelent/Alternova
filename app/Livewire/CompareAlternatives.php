@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Models\OpenSourceAlternative;
 use App\Services\CompareBasket;
 use App\Services\OgImageService;
+use App\Support\SchemaCache;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 
@@ -160,8 +161,14 @@ class CompareAlternatives extends Component
             return null;
         }
 
+        $with = ['proprietaryTool', 'repoMetric'];
+
+        if (SchemaCache::hasTable('alternative_proprietary_tool')) {
+            $with[] = 'proprietaryTools';
+        }
+
         return OpenSourceAlternative::query()
-            ->with(['proprietaryTool', 'repoMetric'])
+            ->with($with)
             ->where('is_published', true)
             ->where('slug', $slug)
             ->first();
@@ -206,7 +213,17 @@ class CompareAlternatives extends Component
         $metrics = [
             [
                 'label' => 'Replaces',
-                'values' => array_map(fn ($a) => $a->proprietaryTool?->name ?? '—', $sides),
+                'values' => array_map(function ($alternative) {
+                    $tools = $alternative->relationLoaded('proprietaryTools')
+                        ? $alternative->proprietaryTools->pluck('name')->filter()->values()
+                        : collect();
+
+                    if ($tools->isEmpty() && $alternative->proprietaryTool) {
+                        $tools = collect([$alternative->proprietaryTool->name]);
+                    }
+
+                    return $tools->implode(', ') ?: '—';
+                }, $sides),
                 'mode' => null,
             ],
             [
@@ -227,21 +244,29 @@ class CompareAlternatives extends Component
             ],
             [
                 'label' => 'GitHub stars',
-                'values' => array_map(fn ($a) => number_format((int) ($a->repoMetric?->github_stars ?? 0)), $sides),
-                'nums' => array_map(fn ($a) => (int) ($a->repoMetric?->github_stars ?? 0), $sides),
+                'values' => array_map(fn ($a) => $a->repoMetric ? number_format((int) $a->repoMetric->github_stars) : 'Not synced', $sides),
+                'nums' => array_map(fn ($a) => $a->repoMetric ? (int) $a->repoMetric->github_stars : null, $sides),
                 'mode' => 'higher',
             ],
             [
                 'label' => 'Forks',
-                'values' => array_map(fn ($a) => number_format((int) ($a->repoMetric?->github_forks ?? 0)), $sides),
-                'nums' => array_map(fn ($a) => (int) ($a->repoMetric?->github_forks ?? 0), $sides),
+                'values' => array_map(fn ($a) => $a->repoMetric ? number_format((int) $a->repoMetric->github_forks) : 'Not synced', $sides),
+                'nums' => array_map(fn ($a) => $a->repoMetric ? (int) $a->repoMetric->github_forks : null, $sides),
                 'mode' => 'higher',
             ],
             [
                 'label' => 'Open issues',
-                'values' => array_map(fn ($a) => number_format((int) ($a->repoMetric?->open_issues ?? 0)), $sides),
-                'nums' => array_map(fn ($a) => (int) ($a->repoMetric?->open_issues ?? 0), $sides),
+                'values' => array_map(fn ($a) => $a->repoMetric ? number_format((int) $a->repoMetric->open_issues) : 'Not synced', $sides),
+                'nums' => array_map(fn ($a) => $a->repoMetric ? (int) $a->repoMetric->open_issues : null, $sides),
                 'mode' => 'lower',
+            ],
+            [
+                'label' => 'Last GitHub sync',
+                'values' => array_map(
+                    fn ($a) => $a->repoMetric?->synced_at?->format('M j, Y H:i') ?? 'Not synced',
+                    $sides
+                ),
+                'mode' => null,
             ],
             [
                 'label' => 'Self-host difficulty',
@@ -260,12 +285,18 @@ class CompareAlternatives extends Component
         foreach ($metrics as $m) {
             $winners = array_fill(0, count($sides), false);
             if (($m['mode'] ?? null) && isset($m['nums'])) {
-                $nums = $m['nums'];
-                $best = $m['mode'] === 'higher' ? max($nums) : min($nums);
-                $allSame = count(array_unique($nums)) === 1;
-                if (! $allSame) {
-                    foreach ($nums as $i => $n) {
-                        $winners[$i] = $n == $best;
+                $availableNums = array_values(array_filter($m['nums'], fn ($value) => $value !== null));
+
+                if ($availableNums !== []) {
+                    $best = $m['mode'] === 'higher'
+                        ? max($availableNums)
+                        : min($availableNums);
+                    $allSame = count(array_unique($availableNums)) === 1;
+
+                    if (! $allSame) {
+                        foreach ($m['nums'] as $i => $value) {
+                            $winners[$i] = $value !== null && $value == $best;
+                        }
                     }
                 }
             }
