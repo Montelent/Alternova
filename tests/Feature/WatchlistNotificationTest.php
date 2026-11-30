@@ -37,7 +37,8 @@ class WatchlistNotificationTest extends TestCase
                 ->where('type', 'health_drop')
                 ->count()
         );
-        Mail::assertSent(HealthDropAlertMail::class, 1);
+        Mail::assertSent(HealthDropAlertMail::class);
+        Mail::assertSentCount(1);
     }
 
     public function test_deduplication_state_is_saved_even_when_the_user_has_no_email(): void
