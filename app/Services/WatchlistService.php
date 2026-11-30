@@ -182,7 +182,7 @@ class WatchlistService
 
                     return $user;
                 });
-            } catch (\\Throwable $e) {
+            } catch (\Throwable $e) {
                 Log::warning('Health-drop notification record failed: '.$e->getMessage());
                 continue;
             }
@@ -198,7 +198,7 @@ class WatchlistService
                     previousScore: $previousScore,
                     newScore: $newScore,
                 ));
-            } catch (\\Throwable $e) {
+            } catch (\Throwable $e) {
                 // The in-app notification has already been recorded. Do not
                 // create it again on the next metrics sync because email failed.
                 Log::warning('Health drop alert email failed: '.$e->getMessage());
