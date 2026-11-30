@@ -120,23 +120,31 @@ class OpenSourceFinder extends Component
 
         $term = mb_strtolower(trim($this->search));
         $term = preg_replace('/[%_]/u', '', $term) ?? $term;
+        $terms = array_values(array_filter(
+            preg_split('/\\s+/u', $term) ?: [],
+            fn ($part) => mb_strlen($part) > 0
+        ));
 
-        if (mb_strlen($term) >= 2) {
-            $like = '%'.$term.'%';
+        if (mb_strlen($term) >= 2 && $terms !== []) {
+            // Match every search word across the catalog fields, while allowing
+            // the words to appear in different fields or in a different order.
+            // The database paginator sees the full result set (no 200-hit cap).
+            $query->where(function ($outer) use ($terms) {
+                foreach ($terms as $word) {
+                    $like = '%'.$word.'%';
 
-            // Keep the complete result set in the database query so the
-            // paginator counts every match. Search-engine "take" limits
-            // silently truncated large catalog searches before pagination.
-            $query->where(function ($q) use ($like) {
-                $q->whereRaw('LOWER(name) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(description) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(primary_language) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(license_type) LIKE ?', [$like])
-                    ->orWhereHas('proprietaryTool', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]))
-                    ->orWhereHas('tags', fn ($tag) => $tag->whereRaw('LOWER(tags.name) LIKE ?', [$like]));
+                    $outer->where(function ($q) use ($like) {
+                        $q->whereRaw('LOWER(name) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(description) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(primary_language) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(license_type) LIKE ?', [$like])
+                            ->orWhereHas('proprietaryTool', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]))
+                            ->orWhereHas('tags', fn ($tag) => $tag->whereRaw('LOWER(tags.name) LIKE ?', [$like]));
 
-                if (SchemaCache::hasTable('alternative_proprietary_tool')) {
-                    $q->orWhereHas('proprietaryTools', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]));
+                        if (SchemaCache::hasTable('alternative_proprietary_tool')) {
+                            $q->orWhereHas('proprietaryTools', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]));
+                        }
+                    });
                 }
             });
         }
