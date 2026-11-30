@@ -475,7 +475,7 @@
                 S.sj = '';
                 S.sa = 0;
                 S.baselineKey = config.key;
-                S.baselineJson = null;
+                S.baselineJson = snapshot(collect());
                 S.serverPending = false;
                 S.discardPending = false;
                 schedule();
@@ -485,6 +485,8 @@
             } else {
                 if (!S.lt || !S.st) schedule();
                 if (S.baselineJson === null && S.rest[config.key] !== 'inflight') {
+                    S.baselineKey = config.key;
+                    S.baselineJson = snapshot(collect());
                     S.rest[config.key] = 'scheduled';
                     setTimeout(tryRestore, 300);
                 }
