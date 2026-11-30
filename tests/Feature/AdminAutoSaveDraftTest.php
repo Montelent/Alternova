@@ -141,4 +141,35 @@ class AdminAutoSaveDraftTest extends TestCase
 
         $this->assertNull(AdminDraft::unfinishedCreateFor('PageResource', $admin->id));
     }
+    public function test_unsaved_local_changes_can_still_be_restored_while_editing_a_published_page(): void
+    {
+        $admin = $this->makeAdmin();
+        $this->actingAs($admin);
+
+        $page = Page::query()->create([
+            'title' => 'Published page for recovery',
+            'slug' => 'published-page-for-recovery',
+            'template' => 'default',
+            'body_html' => '<p>Saved content</p>',
+            'is_published' => true,
+            'published_at' => now(),
+        ]);
+
+        Livewire::test(EditPage::class, ['record' => $page->slug])
+            ->call('restoreAutoSaveDraft', [
+                'title' => 'Recovered unsaved title',
+                'slug' => $page->slug,
+                'body_html' => '<p>Recovered unsaved content</p>',
+            ], false)
+            ->assertSet('data.title', 'Recovered unsaved title');
+
+        $this->assertSame('Published page for recovery', $page->fresh()->title);
+        $this->assertTrue($page->fresh()->is_published);
+        $this->assertDatabaseMissing('admin_drafts', [
+            'user_id' => $admin->id,
+            'resource' => 'PageResource',
+            'record_id' => 0,
+        ]);
+    }
+
 }
