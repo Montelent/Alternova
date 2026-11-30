@@ -189,7 +189,7 @@ trait HasAutoSaveDraft
      */
     public function restoreAutoSaveDraft(array $data, bool $notify = true): void
     {
-        if ($this->autoSaveDidRestore || $this->record?->exists) {
+        if ($this->autoSaveDidRestore) {
             return;
         }
 
