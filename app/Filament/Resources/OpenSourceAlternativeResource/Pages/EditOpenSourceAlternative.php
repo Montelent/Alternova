@@ -33,7 +33,7 @@ class EditOpenSourceAlternative extends EditRecord
 
                     return response()->streamDownload(function () use ($md) {
                         echo $md;
-                    }, $this->record->slug.'-alternova.md', [
+                    }, $this->record->slug.'.alternova.md', [
                         'Content-Type' => 'text/markdown; charset=UTF-8',
                     ]);
                 }),
@@ -53,7 +53,7 @@ class EditOpenSourceAlternative extends EditRecord
         $data['category_tags'] = $this->record->tags
             ->where('type', 'category')
             ->pluck('name')
-            ->map(fn ($n) => (string) $n)
+            ->map(fn ($name) => (string) $name)
             ->values()
             ->all();
 
@@ -70,7 +70,6 @@ class EditOpenSourceAlternative extends EditRecord
     protected function afterSave(): void
     {
         $this->clearAutoSaveDraft();
-        $this->dispatch('autosave-clear');
         $tags = $this->form->getState()['category_tags'] ?? [];
         $this->record->syncTagsWithType(is_array($tags) ? $tags : [], 'category');
 
@@ -81,9 +80,9 @@ class EditOpenSourceAlternative extends EditRecord
                 if ($firstId && (int) $this->record->proprietary_tool_id !== (int) $firstId) {
                     $this->record->forceFill(['proprietary_tool_id' => $firstId])->saveQuietly();
                 }
-                $pos = 0;
+                $position = 0;
                 foreach ($this->record->proprietaryTools as $tool) {
-                    $this->record->proprietaryTools()->updateExistingPivot($tool->id, ['position' => $pos++]);
+                    $this->record->proprietaryTools()->updateExistingPivot($tool->id, ['position' => $position++]);
                 }
             }
         } catch (\Throwable) {
