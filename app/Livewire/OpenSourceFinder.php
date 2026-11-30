@@ -99,6 +99,25 @@ class OpenSourceFinder extends Component
         $this->resetPage();
     }
 
+    public function toggleDifficulty(int $level): void
+    {
+        if (! in_array($level, [1, 2, 3, 4, 5], true)) {
+            return;
+        }
+
+        if (in_array($level, $this->difficulties, true)) {
+            $this->difficulties = array_values(array_filter(
+                $this->difficulties,
+                fn ($difficulty) => (int) $difficulty !== $level
+            ));
+        } else {
+            $this->difficulties[] = $level;
+            $this->difficulties = array_values(array_unique(array_map('intval', $this->difficulties)));
+        }
+
+        $this->resetPage();
+    }
+
     public function clearFilters(): void
     {
         $this->reset(['search', 'licenses', 'difficulties', 'categories', 'languages', 'toolSlug']);
