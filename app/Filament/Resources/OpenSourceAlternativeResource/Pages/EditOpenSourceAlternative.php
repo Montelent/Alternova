@@ -33,7 +33,7 @@ class EditOpenSourceAlternative extends EditRecord
 
                     return response()->streamDownload(function () use ($md) {
                         echo $md;
-                    }, $this->record->slug.'.md', [
+                    }, $this->record->slug.'-alternova.md', [
                         'Content-Type' => 'text/markdown; charset=UTF-8',
                     ]);
                 }),
@@ -53,7 +53,7 @@ class EditOpenSourceAlternative extends EditRecord
         $data['category_tags'] = $this->record->tags
             ->where('type', 'category')
             ->pluck('name')
-            ->map(fn ($name) => (string) $name)
+            ->map(fn ($n) => (string) $n)
             ->values()
             ->all();
 
@@ -80,9 +80,9 @@ class EditOpenSourceAlternative extends EditRecord
                 if ($firstId && (int) $this->record->proprietary_tool_id !== (int) $firstId) {
                     $this->record->forceFill(['proprietary_tool_id' => $firstId])->saveQuietly();
                 }
-                $position = 0;
+                $pos = 0;
                 foreach ($this->record->proprietaryTools as $tool) {
-                    $this->record->proprietaryTools()->updateExistingPivot($tool->id, ['position' => $position++]);
+                    $this->record->proprietaryTools()->updateExistingPivot($tool->id, ['position' => $pos++]);
                 }
             }
         } catch (\Throwable) {
