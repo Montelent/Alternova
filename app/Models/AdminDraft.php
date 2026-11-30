@@ -5,8 +5,6 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Schema;
-use App\Models\OpenSourceAlternative;
-use App\Models\Page;
 
 class AdminDraft extends Model
 {
