@@ -17,7 +17,7 @@ class DomainCombinatorRegressionTest extends TestCase
         $service = new DomainCombinatorService();
 
         $this->assertSame(1, $service->estimateSyllables('sun'));
-        $this->assertSame(3, $service->estimateSyllables('watermelon'));
+        $this->assertSame(4, $service->estimateSyllables('watermelon'));
     }
 
     public function test_generator_applies_the_selected_maximum_syllable_limit(): void
