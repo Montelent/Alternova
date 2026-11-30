@@ -154,6 +154,37 @@ class AdminAutoSaveDraftTest extends TestCase
         ]);
     }
 
+    public function test_legacy_auto_draft_for_an_existing_published_page_is_removed(): void
+    {
+        $admin = $this->makeAdmin();
+
+        Page::query()->create([
+            'title' => 'Already published page',
+            'slug' => 'already-published-page',
+            'template' => 'default',
+            'body_html' => '<p>Published content</p>',
+            'is_published' => true,
+            'published_at' => now(),
+        ]);
+
+        $legacyDraft = AdminDraft::query()->create([
+            'user_id' => $admin->id,
+            'resource' => 'PageResource',
+            'record_id' => 0,
+            'payload' => [
+                'title' => 'Already published page',
+                'slug' => 'already-published-page',
+                'body_html' => '<p>Published content</p>',
+            ],
+        ]);
+
+        $this->assertNull(AdminDraft::unfinishedCreateFor('PageResource', $admin->id));
+
+        $this->assertDatabaseMissing('admin_drafts', [
+            'id' => $legacyDraft->id,
+        ]);
+    }
+
     public function test_expired_server_create_backups_are_not_offered_for_continuation(): void
     {
         $admin = $this->makeAdmin();
