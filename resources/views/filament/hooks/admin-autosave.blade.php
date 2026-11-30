@@ -189,6 +189,15 @@
         try { return JSON.stringify(stableValue(data || {})); } catch (e) { return null; }
     }
 
+    function captureBaseline() {
+        if (!S.cfg || !findWire()) return false;
+        var initial = snapshot(collect());
+        if (initial === null) return false;
+        S.baselineKey = S.cfg.key;
+        S.baselineJson = initial;
+        return true;
+    }
+
     function isDirty(data) {
         if (S.baselineJson === null) return false;
         return snapshot(data) !== S.baselineJson;
@@ -384,8 +393,11 @@
 
         var current = collect();
         if (S.baselineKey !== S.cfg.key || S.baselineJson === null) {
-            S.baselineKey = S.cfg.key;
-            S.baselineJson = snapshot(current);
+            captureBaseline();
+            if (S.baselineJson === null) {
+                setTimeout(tryRestore, 400);
+                return;
+            }
         }
 
         var local = readLocal();
@@ -475,7 +487,8 @@
                 S.sj = '';
                 S.sa = 0;
                 S.baselineKey = config.key;
-                S.baselineJson = snapshot(collect());
+                S.baselineJson = null;
+                captureBaseline();
                 S.serverPending = false;
                 S.discardPending = false;
                 schedule();
@@ -485,8 +498,7 @@
             } else {
                 if (!S.lt || !S.st) schedule();
                 if (S.baselineJson === null && S.rest[config.key] !== 'inflight') {
-                    S.baselineKey = config.key;
-                    S.baselineJson = snapshot(collect());
+                    captureBaseline();
                     S.rest[config.key] = 'scheduled';
                     setTimeout(tryRestore, 300);
                 }
