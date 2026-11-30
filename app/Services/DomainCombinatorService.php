@@ -150,7 +150,7 @@ class DomainCombinatorService
         return strtolower(preg_replace('/[^a-z0-9]/', '', $value) ?? '');
     }
 
-    protected function estimateSyllables(string $word): int
+    public function estimateSyllables(string $word): int
     {
         $word = strtolower($word);
         $word = preg_replace('/[^a-z]/', '', $word) ?? '';

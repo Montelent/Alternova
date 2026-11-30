@@ -49,44 +49,68 @@ class Leaderboard extends Component
     {
         try {
             if (! Schema::hasTable('health_score_snapshots')) {
-                return (clone $base)->orderByDesc('created_at')->limit(25)->get();
+                return collect();
             }
 
-            // Alternatives with the largest positive health delta between oldest and newest snapshot in 14 days
-            $ids = DB::table('health_score_snapshots as newer')
-                ->join('health_score_snapshots as older', function ($join) {
-                    $join->on('newer.open_source_alternative_id', '=', 'older.open_source_alternative_id')
-                        ->whereRaw('older.recorded_at = (
-                            SELECT MIN(s.recorded_at) FROM health_score_snapshots s
-                            WHERE s.open_source_alternative_id = newer.open_source_alternative_id
-                            AND s.recorded_at >= DATE_SUB(NOW(), INTERVAL 14 DAY)
-                        )');
-                })
-                ->where('newer.recorded_at', '>=', now()->subDays(14))
-                ->whereRaw('newer.recorded_at = (
-                    SELECT MAX(s2.recorded_at) FROM health_score_snapshots s2
-                    WHERE s2.open_source_alternative_id = newer.open_source_alternative_id
-                )')
-                ->select('newer.open_source_alternative_id')
-                ->selectRaw('(newer.score - older.score) as delta')
-                ->orderByDesc('delta')
+            $windowStart = now()->subDays(14);
+
+            // Correlated first/last snapshot lookups use ordinary query-builder
+            // operations and are supported by both MySQL and PostgreSQL.
+            $scoreChanges = DB::table('health_score_snapshots as snapshot')
+                ->select('snapshot.open_source_alternative_id')
+                ->selectSub(function ($query) use ($windowStart) {
+                    $query->from('health_score_snapshots as first_snapshot')
+                        ->select('first_snapshot.score')
+                        ->whereColumn(
+                            'first_snapshot.open_source_alternative_id',
+                            'snapshot.open_source_alternative_id'
+                        )
+                        ->where('first_snapshot.recorded_at', '>=', $windowStart)
+                        ->orderBy('first_snapshot.recorded_at')
+                        ->orderBy('first_snapshot.id')
+                        ->limit(1);
+                }, 'first_score')
+                ->selectSub(function ($query) use ($windowStart) {
+                    $query->from('health_score_snapshots as last_snapshot')
+                        ->select('last_snapshot.score')
+                        ->whereColumn(
+                            'last_snapshot.open_source_alternative_id',
+                            'snapshot.open_source_alternative_id'
+                        )
+                        ->where('last_snapshot.recorded_at', '>=', $windowStart)
+                        ->orderByDesc('last_snapshot.recorded_at')
+                        ->orderByDesc('last_snapshot.id')
+                        ->limit(1);
+                }, 'last_score')
+                ->where('snapshot.recorded_at', '>=', $windowStart)
+                ->groupBy('snapshot.open_source_alternative_id');
+
+            $ids = DB::query()
+                ->fromSub($scoreChanges, 'score_changes')
+                ->whereColumn('last_score', '>', 'first_score')
+                ->select('open_source_alternative_id')
+                ->selectRaw('(last_score - first_score) as score_delta')
+                ->orderByDesc('score_delta')
                 ->limit(25)
                 ->pluck('open_source_alternative_id');
 
             if ($ids->isEmpty()) {
-                return (clone $base)->orderByDesc('created_at')->limit(25)->get();
+                return collect();
             }
 
-            $alts = OpenSourceAlternative::query()
+            $alternatives = OpenSourceAlternative::query()
                 ->with(['proprietaryTool', 'repoMetric'])
                 ->where('is_published', true)
                 ->whereIn('id', $ids)
                 ->get()
                 ->keyBy('id');
 
-            return $ids->map(fn ($id) => $alts->get($id))->filter()->values();
-        } catch (\Throwable) {
-            return (clone $base)->orderByDesc('created_at')->limit(25)->get();
+            // Preserve the score-delta ordering from the subquery.
+            return $ids->map(fn ($id) => $alternatives->get($id))->filter()->values();
+        } catch (\Throwable $e) {
+            report($e);
+
+            return collect();
         }
     }
 }

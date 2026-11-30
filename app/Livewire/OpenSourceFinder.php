@@ -99,6 +99,25 @@ class OpenSourceFinder extends Component
         $this->resetPage();
     }
 
+    public function toggleDifficulty(int $level): void
+    {
+        if (! in_array($level, [1, 2, 3, 4, 5], true)) {
+            return;
+        }
+
+        if (in_array($level, $this->difficulties, true)) {
+            $this->difficulties = array_values(array_filter(
+                $this->difficulties,
+                fn ($difficulty) => (int) $difficulty !== $level
+            ));
+        } else {
+            $this->difficulties[] = $level;
+            $this->difficulties = array_values(array_unique(array_map('intval', $this->difficulties)));
+        }
+
+        $this->resetPage();
+    }
+
     public function clearFilters(): void
     {
         $this->reset(['search', 'licenses', 'difficulties', 'categories', 'languages', 'toolSlug']);
@@ -118,17 +137,35 @@ class OpenSourceFinder extends Component
             $query->with('proprietaryTools');
         }
 
-        if (strlen($this->search) >= 2) {
-            try {
-                $searchResults = OpenSourceAlternative::search($this->search)->take(200)->keys();
-                $query->whereIn('id', $searchResults);
-            } catch (\Throwable) {
-                $term = str_replace(['%', '_'], ['\\%', '\\_'], $this->search);
-                $query->where(function ($q) use ($term) {
-                    $q->where('name', 'like', '%'.$term.'%')
-                        ->orWhere('description', 'like', '%'.$term.'%');
-                });
-            }
+        $term = mb_strtolower(trim($this->search));
+        $term = preg_replace('/[%_]/u', '', $term) ?? $term;
+        $terms = array_values(array_filter(
+            preg_split('/\\s+/u', $term) ?: [],
+            fn ($part) => mb_strlen($part) > 0
+        ));
+
+        if (mb_strlen($term) >= 2 && $terms !== []) {
+            // Match every search word across the catalog fields, while allowing
+            // the words to appear in different fields or in a different order.
+            // The database paginator sees the full result set (no 200-hit cap).
+            $query->where(function ($outer) use ($terms) {
+                foreach ($terms as $word) {
+                    $like = '%'.$word.'%';
+
+                    $outer->where(function ($q) use ($like) {
+                        $q->whereRaw('LOWER(name) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(description) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(primary_language) LIKE ?', [$like])
+                            ->orWhereRaw('LOWER(license_type) LIKE ?', [$like])
+                            ->orWhereHas('proprietaryTool', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]))
+                            ->orWhereHas('tags', fn ($tag) => $tag->whereRaw('LOWER(tags.name) LIKE ?', [$like]));
+
+                        if (SchemaCache::hasTable('alternative_proprietary_tool')) {
+                            $q->orWhereHas('proprietaryTools', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]));
+                        }
+                    });
+                }
+            });
         }
 
         if (! empty($this->licenses)) {
@@ -156,13 +193,8 @@ class OpenSourceFinder extends Component
             });
         }
 
-        $hasSponsored = SchemaCache::hasColumn('open_source_alternatives', 'is_sponsored');
-        if ($hasSponsored && in_array($this->sort, ['health', 'votes'], true)) {
-            $query->orderByRaw(
-                'CASE WHEN is_sponsored AND (sponsored_until IS NULL OR sponsored_until > ?) THEN 0 ELSE 1 END',
-                [now()]
-            );
-        }
+        // Sponsorship is disclosed on each card, but never overrides the
+        // visitor's selected organic ranking.
 
         $query = match ($this->sort) {
             'stars' => $query->leftJoin('repo_metrics', 'open_source_alternatives.id', '=', 'repo_metrics.open_source_alternative_id')

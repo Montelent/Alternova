@@ -44,6 +44,19 @@
         </div>
         @endif
 
+        <div class="mb-6">
+            <p class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 text-center mb-2">Self-hosting difficulty</p>
+            <div class="flex flex-wrap gap-2 justify-center">
+                @foreach($difficultyLabels as $level => $label)
+                    <button type="button" wire:click="toggleDifficulty({{ $level }})"
+                        class="rounded-full px-3 py-1.5 text-xs font-semibold border transition
+                            {{ in_array($level, $difficulties) ? 'bg-violet-600 text-white border-violet-600' : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700' }}">
+                        {{ $label }}
+                    </button>
+                @endforeach
+            </div>
+        </div>
+
         @if(count($availableLanguages))
         <div class="mb-6">
             <p class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 text-center mb-2">Languages</p>

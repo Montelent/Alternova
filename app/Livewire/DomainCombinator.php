@@ -264,6 +264,7 @@ class DomainCombinator extends Component
                 array_map(fn ($tld) => strtolower(ltrim($tld, '.')), $requestedTlds)
             )));
             $this->maxLength = max(4, min(30, (int) $this->maxLength));
+            $this->maxSyllables = max(1, min(6, (int) $this->maxSyllables));
             $this->minBrandability = max(0, min(100, (int) $this->minBrandability));
 
             // Auto-add typed keyword if user forgot to click Add
@@ -293,7 +294,11 @@ class DomainCombinator extends Component
             $filtered = [];
             foreach ($raw as $domain) {
                 $name = explode('.', $domain)[0] ?? '';
-                if ($name === '' || strlen($name) > $this->maxLength) {
+                if (
+                    $name === ''
+                    || strlen($name) > $this->maxLength
+                    || $this->combinator()->estimateSyllables($name) > $this->maxSyllables
+                ) {
                     continue;
                 }
 
@@ -306,6 +311,7 @@ class DomainCombinator extends Component
                     'domain' => $domain,
                     'score' => $score,
                     'status' => 'pending',
+                    'checked_at' => null,
                     'affiliate' => [],
                 ];
             }
@@ -402,6 +408,7 @@ class DomainCombinator extends Component
                 continue;
             }
             $item['status'] = $checked[$d]['status'] ?? 'unknown';
+            $item['checked_at'] = $checked[$d]['checked_at'] ?? now()->toIso8601String();
             if (($item['status'] ?? '') === 'available') {
                 $item['affiliate'] = $this->checker()->affiliateLinks($d);
             }
@@ -411,6 +418,52 @@ class DomainCombinator extends Component
         $this->isChecking = collect($this->results)->contains(
             fn ($r) => in_array($r['status'] ?? '', ['pending', 'checking'], true)
         );
+    }
+
+    /**
+     * Force a fresh DNS/RDAP check for a domain already present in this result
+     * set. This prevents arbitrary domains being submitted through Livewire.
+     */
+    public function refreshAvailability(string $domain): void
+    {
+        $domain = strtolower(trim($domain));
+        $index = null;
+
+        foreach ($this->results as $key => $item) {
+            if (($item['domain'] ?? null) === $domain) {
+                $index = $key;
+                break;
+            }
+        }
+
+        if ($index === null) {
+            return;
+        }
+
+        $checkKey = 'domain-check:'.(request()->ip() ?: 'unknown');
+        if (RateLimiter::tooManyAttempts($checkKey, 30)) {
+            $this->errorMessage = 'Availability checks are temporarily rate-limited. Please wait a minute.';
+
+            return;
+        }
+
+        RateLimiter::hit($checkKey, 60);
+
+        try {
+            $checked = $this->checker()->check($domain, forceRefresh: true);
+            $this->results[$index]['status'] = $checked['status'] ?? 'unknown';
+            $this->results[$index]['checked_at'] = $checked['checked_at'] ?? now()->toIso8601String();
+            $this->results[$index]['affiliate'] = ($checked['status'] ?? '') === 'available'
+                ? $this->checker()->affiliateLinks($domain)
+                : [];
+            $this->errorMessage = '';
+        } catch (\Throwable $e) {
+            Log::warning('Manual domain recheck failed: '.$e->getMessage());
+            $this->results[$index]['status'] = 'unknown';
+            $this->results[$index]['checked_at'] = now()->toIso8601String();
+            $this->results[$index]['affiliate'] = [];
+            $this->errorMessage = 'Could not refresh this domain right now. Please try again.';
+        }
     }
 
     public function exportCsv(): StreamedResponse
