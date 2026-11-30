@@ -10,11 +10,12 @@ use Illuminate\Support\Facades\Log;
 class DomainCheckService
 {
     /**
-     * Fast availability check: DNS first, optional short RDAP, 24h cache.
+     * Check domain availability using DNS and RDAP with short, confidence-based
+     * cache windows. An explicit refresh bypasses the cache.
      *
      * @return array{domain: string, available: bool|null, status: string, checked_at: string}
      */
-    public function check(string $domain): array
+    public function check(string $domain, bool $forceRefresh = false): array
     {
         $domain = strtolower(trim($domain));
 
@@ -27,46 +28,62 @@ class DomainCheckService
             ];
         }
 
-        $cacheKey = 'domain_check:v3:'.$domain;
+        $cacheKey = 'domain_check:v4:'.$domain;
 
-        return Cache::remember($cacheKey, now()->addHours(24), function () use ($domain) {
-            if ($this->hasDnsRecords($domain)) {
-                return [
-                    'domain' => $domain,
-                    'available' => false,
-                    'status' => 'taken',
-                    'checked_at' => now()->toIso8601String(),
-                ];
+        if ($forceRefresh) {
+            Cache::forget($cacheKey);
+        } else {
+            $cached = Cache::get($cacheKey);
+
+            if (is_array($cached) && isset($cached['status'], $cached['checked_at'])) {
+                return $cached;
             }
+        }
 
-            // Short RDAP only — never block the UI for long
+        if ($this->hasDnsRecords($domain)) {
+            $result = [
+                'domain' => $domain,
+                'available' => false,
+                'status' => 'taken',
+                'checked_at' => now()->toIso8601String(),
+            ];
+        } else {
+            // A short RDAP request avoids blocking shared-hosting PHP workers.
             $rdap = $this->checkRdap($domain);
 
-            if ($rdap === true) {
-                return [
+            $result = match ($rdap) {
+                true => [
                     'domain' => $domain,
                     'available' => false,
                     'status' => 'taken',
                     'checked_at' => now()->toIso8601String(),
-                ];
-            }
-
-            if ($rdap === false) {
-                return [
+                ],
+                false => [
                     'domain' => $domain,
                     'available' => true,
                     'status' => 'available',
                     'checked_at' => now()->toIso8601String(),
-                ];
-            }
+                ],
+                default => [
+                    'domain' => $domain,
+                    'available' => null,
+                    'status' => 'unknown',
+                    'checked_at' => now()->toIso8601String(),
+                ],
+            };
+        }
 
-            return [
-                'domain' => $domain,
-                'available' => null,
-                'status' => 'unknown',
-                'checked_at' => now()->toIso8601String(),
-            ];
-        });
+        // Available results change quickly; unknown results should be retried
+        // soon. Registered domains are less volatile, but are still rechecked.
+        $cacheMinutes = match ($result['status']) {
+            'available' => 5,
+            'taken' => 60,
+            default => 2,
+        };
+
+        Cache::put($cacheKey, $result, now()->addMinutes($cacheMinutes));
+
+        return $result;
     }
 
     /**
