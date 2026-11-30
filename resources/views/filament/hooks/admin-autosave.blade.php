@@ -431,6 +431,12 @@
         if (S.cfg.isCreate) {
             S.rest[S.cfg.key] = 'inflight';
             Promise.resolve(component.call('loadServerDraftIfNeeded', !!S.cfg.resume))
+                .then(function () {
+                    // Remember a restored server draft so clearing/reverting the
+                    // create form also removes the old server copy.
+                    var restored = collect();
+                    S.sj = isDirty(restored) && meaningful(restored) ? snapshot(restored) : '';
+                })
                 .catch(function () {})
                 .finally(function () {
                     S.rest[S.cfg.key] = 'done';
