@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\OpenSourceAlternative;
+use App\Support\SchemaCache;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -43,8 +44,13 @@ class AlternativeApiController extends Controller
         ]));
 
         $payload = Cache::remember($cacheKey, 60, function () use ($q, $license, $category, $sort, $perPage, $pageNum) {
+            $with = ['proprietaryTool:id,name,slug', 'repoMetric', 'tags'];
+            if (SchemaCache::hasTable('alternative_proprietary_tool')) {
+                $with[] = 'proprietaryTools:id,name,slug';
+            }
+
             $query = OpenSourceAlternative::query()
-                ->with(['proprietaryTool:id,name,slug', 'repoMetric', 'tags'])
+                ->with($with)
                 ->where('is_published', true);
 
             if ($q !== '') {
@@ -101,8 +107,13 @@ class AlternativeApiController extends Controller
         $cacheKey = 'api.alt.show.v1.'.md5($slug);
 
         $data = Cache::remember($cacheKey, 120, function () use ($slug) {
+            $with = ['proprietaryTool', 'repoMetric', 'tags'];
+            if (SchemaCache::hasTable('alternative_proprietary_tool')) {
+                $with[] = 'proprietaryTools';
+            }
+
             $alt = OpenSourceAlternative::query()
-                ->with(['proprietaryTool', 'repoMetric', 'tags'])
+                ->with($with)
                 ->where('is_published', true)
                 ->where('slug', $slug)
                 ->firstOrFail();
@@ -116,6 +127,14 @@ class AlternativeApiController extends Controller
 
     protected function transform(OpenSourceAlternative $alt, bool $detailed = false): array
     {
+        $proprietaryTools = $alt->relationLoaded('proprietaryTools')
+            ? $alt->proprietaryTools
+            : collect();
+
+        if ($proprietaryTools->isEmpty() && $alt->proprietaryTool) {
+            $proprietaryTools = collect([$alt->proprietaryTool]);
+        }
+
         $data = [
             'id' => $alt->id,
             'name' => $alt->name,
@@ -134,6 +153,12 @@ class AlternativeApiController extends Controller
                 'name' => $alt->proprietaryTool->name,
                 'slug' => $alt->proprietaryTool->slug,
             ] : null,
+            // Preserve the legacy singular field while exposing all related
+            // proprietary products for multi-product alternatives.
+            'proprietary_tools' => $proprietaryTools->map(fn ($tool) => [
+                'name' => $tool->name,
+                'slug' => $tool->slug,
+            ])->values()->all(),
             'metrics' => $alt->repoMetric ? [
                 'stars' => $alt->repoMetric->github_stars,
                 'forks' => $alt->repoMetric->github_forks,
