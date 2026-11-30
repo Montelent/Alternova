@@ -6,7 +6,8 @@ Production-ready Laravel 11 product: Open Source Alternative Finder + Domain Nam
 
 ## Requirements
 
-- PHP 8.2+ with the cURL extension enabled
+- PHP 8.2+ with the cURL extension enabled for production runtime
+- PHP 8.3+ to run the complete development/test dependency set currently pinned in `composer.lock`
 - MySQL or PostgreSQL
 - Composer
 - Node.js 20+ and npm (for the production asset build)
