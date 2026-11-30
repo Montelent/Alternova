@@ -109,6 +109,9 @@
                 </div>
             @endif
 
+            <p class="mb-2 text-xs text-slate-500 dark:text-slate-400">
+                Availability is a preliminary DNS/RDAP check, not a registrar guarantee. Confirm the domain directly with a registrar before purchasing.
+            </p>
             <p class="mb-3 text-sm text-slate-600 dark:text-slate-400">
                 {{ count($results) }} ideas ·
                 {{ collect($results)->where('status', 'available')->count() }} available ·
@@ -129,6 +132,7 @@
                                 title="Save domain">★</button>
                         </div>
                         <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-col gap-1">
                             @if(in_array($item['status'], ['pending', 'checking'], true))
                                 <span class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">Checking…</span>
                             @elseif($item['status'] === 'available')
@@ -137,6 +141,15 @@
                                 <span class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-200">Taken</span>
                             @else
                                 <span class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200">Unknown</span>
+                            @endif
+                            @if(!empty($item['checked_at']))
+                                <span class="text-[11px] text-slate-400">Checked {{ \Illuminate\Support\Carbon::parse($item['checked_at'])->diffForHumans() }}</span>
+                            @endif
+                            </div>
+                            @if(!in_array($item['status'], ['pending', 'checking'], true))
+                                <button type="button" wire:click="refreshAvailability('{{ $item['domain'] }}')"
+                                    wire:loading.attr="disabled" wire:target="refreshAvailability"
+                                    class="text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-50">Recheck</button>
                             @endif
 
                             @if($item['status'] === 'available' && !empty($item['affiliate']))
