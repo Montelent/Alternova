@@ -139,7 +139,10 @@ trait HasAutoSaveDraft
             $data !== [] ? $data : $this->getFormDataRaw()
         );
 
-        if (! $this->draftHasMeaningfulContent($payload)) {
+        if (
+            ! $this->draftHasMeaningfulContent($payload)
+            || AdminDraft::payloadMatchesExistingRecord($this->getAutoSaveResourceKey(), $payload)
+        ) {
             $this->discardAutoSaveDraft();
 
             return;
@@ -254,6 +257,12 @@ trait HasAutoSaveDraft
         }
 
         if (! $this->draftHasMeaningfulContent($draft->payload)) {
+            return;
+        }
+
+        if (AdminDraft::payloadMatchesExistingRecord($this->getAutoSaveResourceKey(), $draft->payload)) {
+            $draft->delete();
+
             return;
         }
 
