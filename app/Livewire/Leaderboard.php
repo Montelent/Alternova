@@ -107,9 +107,10 @@ class Leaderboard extends Component
 
             // Preserve the score-delta ordering from the subquery.
             return $ids->map(fn ($id) => $alternatives->get($id))->filter()->values();
-        } catch (\\Throwable $e) {
+        } catch (\Throwable $e) {
             report($e);
 
             return collect();
         }
-    }}
+    }
+}
