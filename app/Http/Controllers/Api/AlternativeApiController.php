@@ -131,8 +131,11 @@ class AlternativeApiController extends Controller
             ? $alt->proprietaryTools
             : collect();
 
-        if ($proprietaryTools->isEmpty() && $alt->proprietaryTool) {
-            $proprietaryTools = collect([$alt->proprietaryTool]);
+        if (
+            $alt->proprietaryTool
+            && ! $proprietaryTools->contains('id', $alt->proprietaryTool->id)
+        ) {
+            $proprietaryTools->prepend($alt->proprietaryTool);
         }
 
         $data = [
