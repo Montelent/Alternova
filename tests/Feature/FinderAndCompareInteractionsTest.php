@@ -78,8 +78,11 @@ class FinderAndCompareInteractionsTest extends TestCase
 
     public function test_finder_search_paginates_beyond_the_previous_200_result_limit(): void
     {
+        $tool = ProprietaryTool::factory()->create();
+
         for ($i = 1; $i <= 205; $i++) {
             OpenSourceAlternative::factory()->create([
+                'proprietary_tool_id' => $tool->id,
                 'name' => sprintf('Complete Catalog Marker %03d', $i),
                 'slug' => sprintf('complete-catalog-marker-%03d', $i),
                 'description' => 'Complete catalog pagination regression marker.',
