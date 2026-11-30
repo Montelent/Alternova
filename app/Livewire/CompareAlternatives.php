@@ -218,11 +218,14 @@ class CompareAlternatives extends Component
                         ? $alternative->proprietaryTools->pluck('name')->filter()->values()
                         : collect();
 
-                    if ($tools->isEmpty() && $alternative->proprietaryTool) {
-                        $tools = collect([$alternative->proprietaryTool->name]);
+                    if (
+                        $alternative->proprietaryTool
+                        && ! $tools->contains('id', $alternative->proprietaryTool->id)
+                    ) {
+                        $tools->prepend($alternative->proprietaryTool);
                     }
 
-                    return $tools->implode(', ') ?: '—';
+                    return $tools->pluck('name')->filter()->implode(', ') ?: '—';
                 }, $sides),
                 'mode' => null,
             ],
