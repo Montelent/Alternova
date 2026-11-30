@@ -28,6 +28,5 @@ class EditPage extends EditRecord
     protected function afterSave(): void
     {
         $this->clearAutoSaveDraft();
-        $this->dispatch('autosave-clear');
     }
 }
