@@ -118,17 +118,27 @@ class OpenSourceFinder extends Component
             $query->with('proprietaryTools');
         }
 
-        if (strlen($this->search) >= 2) {
-            try {
-                $searchResults = OpenSourceAlternative::search($this->search)->take(200)->keys();
-                $query->whereIn('id', $searchResults);
-            } catch (\Throwable) {
-                $term = str_replace(['%', '_'], ['\\%', '\\_'], $this->search);
-                $query->where(function ($q) use ($term) {
-                    $q->where('name', 'like', '%'.$term.'%')
-                        ->orWhere('description', 'like', '%'.$term.'%');
-                });
-            }
+        $term = mb_strtolower(trim($this->search));
+        $term = preg_replace('/[%_]/u', '', $term) ?? $term;
+
+        if (mb_strlen($term) >= 2) {
+            $like = '%'.$term.'%';
+
+            // Keep the complete result set in the database query so the
+            // paginator counts every match. Search-engine "take" limits
+            // silently truncated large catalog searches before pagination.
+            $query->where(function ($q) use ($like) {
+                $q->whereRaw('LOWER(name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(description) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(primary_language) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(license_type) LIKE ?', [$like])
+                    ->orWhereHas('proprietaryTool', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]))
+                    ->orWhereHas('tags', fn ($tag) => $tag->whereRaw('LOWER(tags.name) LIKE ?', [$like]));
+
+                if (SchemaCache::hasTable('alternative_proprietary_tool')) {
+                    $q->orWhereHas('proprietaryTools', fn ($tool) => $tool->whereRaw('LOWER(name) LIKE ?', [$like]));
+                }
+            });
         }
 
         if (! empty($this->licenses)) {
@@ -156,13 +166,8 @@ class OpenSourceFinder extends Component
             });
         }
 
-        $hasSponsored = SchemaCache::hasColumn('open_source_alternatives', 'is_sponsored');
-        if ($hasSponsored && in_array($this->sort, ['health', 'votes'], true)) {
-            $query->orderByRaw(
-                'CASE WHEN is_sponsored AND (sponsored_until IS NULL OR sponsored_until > ?) THEN 0 ELSE 1 END',
-                [now()]
-            );
-        }
+        // Sponsorship is disclosed on each card, but never overrides the
+        // visitor's selected organic ranking.
 
         $query = match ($this->sort) {
             'stars' => $query->leftJoin('repo_metrics', 'open_source_alternatives.id', '=', 'repo_metrics.open_source_alternative_id')
