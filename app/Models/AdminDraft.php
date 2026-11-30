@@ -26,7 +26,8 @@ class AdminDraft extends Model
     }
 
     /**
-     * Unfinished "create" form draft for the current user + resource (record_id = 0).
+     * Unfinished create-form draft for the current user + resource.
+     * Expired backups are deliberately not offered for continuation.
      */
     public static function unfinishedCreateFor(string $resource, ?int $userId = null): ?self
     {
@@ -43,6 +44,7 @@ class AdminDraft extends Model
             ->where('user_id', $userId)
             ->where('resource', $resource)
             ->where('record_id', 0)
+            ->where('updated_at', '>=', now()->subDays(7))
             ->latest('updated_at')
             ->first();
     }
@@ -51,6 +53,7 @@ class AdminDraft extends Model
     {
         $payload = $this->payload ?? [];
         $name = $payload['name'] ?? $payload['title'] ?? null;
+
         if (is_string($name) && trim($name) !== '') {
             return trim($name);
         }
