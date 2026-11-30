@@ -7,8 +7,6 @@ use App\Livewire\OpenSourceFinder;
 use App\Http\Controllers\Api\AlternativeApiController;
 use App\Models\OpenSourceAlternative;
 use App\Models\ProprietaryTool;
-use App\Models\RepoMetric;
-use Illuminate\Database\Eloquent\Factories\Sequence;
 use App\Support\Installer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
@@ -177,7 +175,7 @@ class FinderAndCompareInteractionsTest extends TestCase
             ->assertSet('rightSlug', $left->slug);
 
         $alternative = $left->fresh()->load(['proprietaryTool', 'proprietaryTools', 'repoMetric', 'tags']);
-        $transform = new \\ReflectionMethod(AlternativeApiController::class, 'transform');
+        $transform = new \ReflectionMethod(AlternativeApiController::class, 'transform');
         $transform->setAccessible(true);
         $payload = $transform->invoke(app(AlternativeApiController::class), $alternative);
 
