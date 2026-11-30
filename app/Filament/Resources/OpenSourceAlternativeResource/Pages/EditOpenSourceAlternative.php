@@ -33,7 +33,7 @@ class EditOpenSourceAlternative extends EditRecord
 
                     return response()->streamDownload(function () use ($md) {
                         echo $md;
-                    }, $this->record->slug.'.alternova.md', [
+                    }, $this->record->slug.'.md', [
                         'Content-Type' => 'text/markdown; charset=UTF-8',
                     ]);
                 }),
