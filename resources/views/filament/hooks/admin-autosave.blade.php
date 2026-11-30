@@ -528,8 +528,12 @@
         }
     };
 
-    document.addEventListener('livewire:init', function () {
-        if (!window.Livewire) return;
+    var livewireEventsBound = false;
+
+    function bindLivewireEvents() {
+        if (!window.Livewire || livewireEventsBound || typeof Livewire.on !== 'function') return;
+
+        livewireEventsBound = true;
 
         Livewire.on('autosave-clear', function () {
             window.__alternovaAutosave.clear();
@@ -539,7 +543,12 @@
             var config = payload && payload.config ? payload.config : payload;
             if (config) window.__alternovaAutosave.init(config);
         });
-    });
+    }
+
+    // The panel hook is rendered after Livewire's scripts in some deployments,
+    // so bind immediately when Livewire is already available as well as on init.
+    bindLivewireEvents();
+    document.addEventListener('livewire:init', bindLivewireEvents);
 
     document.addEventListener('livewire:navigated', function () {
         S.el = null;
