@@ -8,15 +8,21 @@ use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Offline-first form backup for Filament create/edit.
+ * Offline-first backup for Filament create/edit forms.
  *
- * - localStorage: only when the form has meaningful text (name/title/etc.)
- * - Server draft: rare sync; create drafts are resume-able via ?resume=1
- * - Never calls form->getState() during restore (that validates and breaks the form)
+ * Browser backups are only written when the form differs from its initial
+ * persisted state. Server backups are reserved for unfinished create forms;
+ * editing an existing record must never create a "continue draft" entry.
  */
 trait HasAutoSaveDraft
 {
     public bool $autoSaveDidRestore = false;
+
+    /**
+     * Set after a create has completed so a late autosave request cannot
+     * recreate the just-cleared create draft.
+     */
+    public bool $autoSaveDraftCompleted = false;
 
     public function getAutoSaveResourceKey(): string
     {
@@ -25,8 +31,8 @@ trait HasAutoSaveDraft
 
     public function getAutoSaveConfig(): array
     {
+        $recordId = $this->record?->exists ? $this->record->getKey() : null;
         $userId = (int) (auth()->id() ?? 0);
-        $recordId = $this->record?->getKey();
 
         return [
             'key' => sprintf(
@@ -80,14 +86,15 @@ trait HasAutoSaveDraft
             if (! array_key_exists($key, $data)) {
                 continue;
             }
-            $v = $data[$key];
-            if (is_string($v) && trim(strip_tags($v)) !== '') {
+
+            $value = $data[$key];
+            if (is_string($value) && trim(strip_tags($value)) !== '') {
                 return true;
             }
         }
 
-        foreach ($data as $v) {
-            if (is_string($v) && mb_strlen(trim(strip_tags($v))) >= 2) {
+        foreach ($data as $value) {
+            if (is_string($value) && mb_strlen(trim(strip_tags($value))) >= 2) {
                 return true;
             }
         }
@@ -103,9 +110,19 @@ trait HasAutoSaveDraft
         return $this->sanitizeDraftPayload($this->getFormDataRaw());
     }
 
+    /**
+     * Persist only unfinished create forms. Existing records are backed up in
+     * the browser only, and can never be exposed as an unfinished create draft.
+     *
+     * @param  array<string, mixed>  $data
+     */
     public function persistAutoSaveDraft(array $data = []): void
     {
-        if (DemoMode::enabled()) {
+        if (
+            DemoMode::enabled()
+            || $this->autoSaveDraftCompleted
+            || $this->record?->exists
+        ) {
             return;
         }
 
@@ -122,7 +139,12 @@ trait HasAutoSaveDraft
             $data !== [] ? $data : $this->getFormDataRaw()
         );
 
-        if (! $this->draftHasMeaningfulContent($payload)) {
+        if (
+            ! $this->draftHasMeaningfulContent($payload)
+            || AdminDraft::payloadMatchesExistingRecord($this->getAutoSaveResourceKey(), $payload)
+        ) {
+            $this->discardAutoSaveDraft();
+
             return;
         }
 
@@ -131,18 +153,38 @@ trait HasAutoSaveDraft
             $payload = $this->truncateDraftPayload($payload);
         }
 
-        $recordKey = $this->record?->getKey() ?? 0;
-
         AdminDraft::query()->updateOrCreate(
             [
                 'user_id' => $userId,
                 'resource' => $this->getAutoSaveResourceKey(),
-                'record_id' => $recordKey,
+                'record_id' => 0,
             ],
             [
                 'payload' => $payload,
             ]
         );
+    }
+
+    /**
+     * Remove a create backup when the user clears/reverts the form.
+     * This intentionally does not clear browser storage or reset form state.
+     */
+    public function discardAutoSaveDraft(): void
+    {
+        if ($this->record?->exists || ! Schema::hasTable('admin_drafts')) {
+            return;
+        }
+
+        $userId = auth()->id();
+        if (! $userId) {
+            return;
+        }
+
+        AdminDraft::query()
+            ->where('user_id', $userId)
+            ->where('resource', $this->getAutoSaveResourceKey())
+            ->where('record_id', 0)
+            ->delete();
     }
 
     /**
@@ -164,14 +206,14 @@ trait HasAutoSaveDraft
         $current = $this->getFormDataRaw();
         $merged = array_merge($current, $payload);
 
-        foreach ($payload as $k => $v) {
-            if ($v === null || $v === '') {
+        foreach ($payload as $key => $value) {
+            if ($value === null || $value === '') {
                 continue;
             }
-            if (is_array($v) && $v === []) {
+            if (is_array($value) && $value === []) {
                 continue;
             }
-            $merged[$k] = $v;
+            $merged[$key] = $value;
         }
 
         $this->form->fill($merged);
@@ -188,11 +230,7 @@ trait HasAutoSaveDraft
 
     public function loadServerDraftIfNeeded(bool $force = false): void
     {
-        if ($this->autoSaveDidRestore) {
-            return;
-        }
-
-        if ($this->record?->getKey() && ! $force) {
+        if ($this->autoSaveDidRestore || $this->record?->exists) {
             return;
         }
 
@@ -205,10 +243,12 @@ trait HasAutoSaveDraft
             return;
         }
 
+        // Server backups are create-only and expire after seven days.
         $draft = AdminDraft::query()
             ->where('user_id', $userId)
             ->where('resource', $this->getAutoSaveResourceKey())
-            ->where('record_id', $this->record?->getKey() ?? 0)
+            ->where('record_id', 0)
+            ->where('updated_at', '>=', now()->subDays(7))
             ->latest('updated_at')
             ->first();
 
@@ -220,37 +260,54 @@ trait HasAutoSaveDraft
             return;
         }
 
+        if (AdminDraft::payloadMatchesExistingRecord($this->getAutoSaveResourceKey(), $draft->payload)) {
+            $draft->delete();
+
+            return;
+        }
+
         $this->restoreAutoSaveDraft($draft->payload, notify: true);
     }
 
-    public function clearAutoSaveDraft(): void
+    /**
+     * Clear a form backup after a successful save.
+     *
+     * Pass $created=true from afterCreate() so the record_id=0 create backup
+     * is removed as well as any legacy record-scoped row. Edit saves only clear
+     * their own record-scoped legacy row and do not delete a separate create draft.
+     */
+    public function clearAutoSaveDraft(bool $created = false): void
     {
         if (Schema::hasTable('admin_drafts')) {
             $userId = auth()->id();
+
             if ($userId) {
-                $recordKey = $this->record?->getKey() ?? 0;
-
-                AdminDraft::query()
+                $query = AdminDraft::query()
                     ->where('user_id', $userId)
-                    ->where('resource', $this->getAutoSaveResourceKey())
-                    ->where('record_id', $recordKey)
-                    ->delete();
+                    ->where('resource', $this->getAutoSaveResourceKey());
 
-                if ($recordKey !== 0) {
-                    AdminDraft::query()
-                        ->where('user_id', $userId)
-                        ->where('resource', $this->getAutoSaveResourceKey())
-                        ->where('record_id', 0)
-                        ->delete();
+                if ($this->record?->getKey()) {
+                    (clone $query)->where('record_id', $this->record->getKey())->delete();
+                }
+
+                if ($created || ! $this->record?->exists) {
+                    (clone $query)->where('record_id', 0)->delete();
                 }
             }
         }
 
+        if ($created) {
+            $this->autoSaveDraftCompleted = true;
+        }
+
+        // The browser listener clears the active key (which may still be "new"
+        // while the just-created record already has an ID).
         $this->dispatch('autosave-clear');
-        $cfg = $this->getAutoSaveConfig();
+
+        $config = $this->getAutoSaveConfig();
         $this->js(
             'window.__alternovaAutosave&&window.__alternovaAutosave.clearKey('
-            .json_encode($cfg['key'])
+            .json_encode($config['key'])
             .')'
         );
     }
@@ -265,6 +322,7 @@ trait HasAutoSaveDraft
             'logo', 'logo_path', 'cover', 'cover_path', 'image', 'screenshot',
             'og_image_upload', 'favicon', 'attachments', 'files',
         ];
+
         foreach ($drop as $key) {
             if (array_key_exists($key, $data) && is_array($data[$key])) {
                 unset($data[$key]);
@@ -282,18 +340,30 @@ trait HasAutoSaveDraft
      */
     protected function truncateDraftPayload(array $data): array
     {
-        foreach ($data as $k => $v) {
-            if (is_string($v) && strlen($v) > 20_000) {
-                $data[$k] = mb_substr($v, 0, 20_000).'…';
+        foreach ($data as $key => $value) {
+            if (is_string($value) && strlen($value) > 20_000) {
+                $data[$key] = mb_substr($value, 0, 20_000).'…';
             }
         }
 
         return $data;
     }
 
-    public function renderedHasAutoSaveDraft(\Illuminate\View\View $view): void
+    /**
+     * Livewire lifecycle hook. The old method name was not a Livewire hook,
+     * so the JavaScript autosave initializer was never reliably invoked.
+     */
+    public function rendered($view, $html): void
     {
-        $cfg = json_encode($this->getAutoSaveConfig(), JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP);
-        $this->js('window.__alternovaAutosave&&window.__alternovaAutosave.init('.$cfg.')');
+        $config = json_encode(
+            $this->getAutoSaveConfig(),
+            JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP
+        );
+
+        if (! is_string($config)) {
+            return;
+        }
+
+        $this->js('window.__alternovaAutosave&&window.__alternovaAutosave.init('.$config.')');
     }
 }

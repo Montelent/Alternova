@@ -14,7 +14,6 @@ class CreatePage extends CreateRecord
 
     protected function afterCreate(): void
     {
-        $this->clearAutoSaveDraft();
-        $this->dispatch('autosave-clear');
+        $this->clearAutoSaveDraft(created: true);
     }
 }

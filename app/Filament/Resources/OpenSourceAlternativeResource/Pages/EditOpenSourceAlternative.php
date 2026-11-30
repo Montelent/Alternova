@@ -70,7 +70,6 @@ class EditOpenSourceAlternative extends EditRecord
     protected function afterSave(): void
     {
         $this->clearAutoSaveDraft();
-        $this->dispatch('autosave-clear');
         $tags = $this->form->getState()['category_tags'] ?? [];
         $this->record->syncTagsWithType(is_array($tags) ? $tags : [], 'category');
 

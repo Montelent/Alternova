@@ -43,8 +43,7 @@ class CreateOpenSourceAlternative extends CreateRecord
 
     protected function afterCreate(): void
     {
-        $this->clearAutoSaveDraft();
-        $this->dispatch('autosave-clear');
+        $this->clearAutoSaveDraft(created: true);
         $tags = $this->form->getState()['category_tags'] ?? [];
         if (is_array($tags) && $tags !== []) {
             $this->record->syncTagsWithType($tags, 'category');
