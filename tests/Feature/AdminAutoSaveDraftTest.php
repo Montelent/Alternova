@@ -54,6 +54,34 @@ class AdminAutoSaveDraftTest extends TestCase
         ]);
     }
 
+    public function test_unfinished_create_draft_can_be_restored_and_discarded(): void
+    {
+        $admin = $this->makeAdmin();
+        $this->actingAs($admin);
+
+        AdminDraft::query()->create([
+            'user_id' => $admin->id,
+            'resource' => 'PageResource',
+            'record_id' => 0,
+            'payload' => [
+                'title' => 'Restored unfinished page',
+                'slug' => 'restored-unfinished-page',
+                'body_html' => '<p>Restored content</p>',
+            ],
+        ]);
+
+        Livewire::test(CreatePage::class)
+            ->call('loadServerDraftIfNeeded')
+            ->assertSet('data.title', 'Restored unfinished page')
+            ->call('discardAutoSaveDraft');
+
+        $this->assertDatabaseMissing('admin_drafts', [
+            'user_id' => $admin->id,
+            'resource' => 'PageResource',
+            'record_id' => 0,
+        ]);
+    }
+
     public function test_editing_a_published_page_never_creates_a_server_create_draft(): void
     {
         $admin = $this->makeAdmin();
